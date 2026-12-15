@@ -1,6 +1,6 @@
 # EveBot
 
-Discord voice assistant that talks like **Evelynn** (League of Legends). It joins your voice channel, listens, and answers when it hears its name: *“Evelynn, what's the capital of Australia?”*
+Discord voice assistant. It joins your voice channel, listens, and answers when it hears its name: *“Evelynn, what's the capital of Australia?”*
 
 English only: speech in other languages is ignored.
 
@@ -22,7 +22,7 @@ Discord voice ◄─ ducking mixer ◄─ PCM stream ◄─ TTS server (Qwen3-TT
 2. Add the voice reference (see below).
 3. `docker compose up --build -d`, then `docker compose logs -f`.
    The first start downloads Whisper (~1.6 GB) and the TTS model into Docker volumes.
-4. In Discord, join a voice channel and type `!cometome`.
+4. In Discord, join a voice channel and type `!join`.
 
 ### Voice reference (`voices/evelynn/`)
 
