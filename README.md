@@ -104,3 +104,5 @@ docker compose down -v                stop and delete downloaded models and memo
 - **TTS error at startup:** check `docker compose logs tts` and that `voices/evelynn/reference.wav` and `ref_text` exist.
 - **Out of GPU memory:** use `STT_MODEL=small` or `STT_COMPUTE_TYPE=int8`, or stop other GPU programs.
 - **Voice receive does not work:** `!diag` shows the DAVE status; check `discord.py` / `davey` versions.
+
+> *Disclaimer: This is an unofficial fan project. League of Legends and Evelynn are trademarks or registered trademarks of Riot Games, Inc. This project is not endorsed by or affiliated with Riot Games.*
