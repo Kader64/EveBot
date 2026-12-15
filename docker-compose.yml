@@ -1,0 +1,60 @@
+# EveBot development stack: bot + TTS server (NVIDIA GPU required).
+#   docker compose up --build
+# The TTS backend is chosen by TTS_BACKEND in .env (folder tts/<backend>/).
+
+services:
+  tts:
+    build:
+      context: ./tts/${TTS_BACKEND:-qwen3}
+    image: evebot-tts:${TTS_BACKEND:-qwen3}
+    container_name: evebot-tts
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8880:8880"
+    volumes:
+      - ./voices:/voices/profiles:ro
+      - tts_cache:/home/appuser/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  evebot:
+    build: .
+    image: evebot:dev
+    container_name: evebot
+    restart: unless-stopped
+    env_file: [.env]
+    depends_on: [tts]
+    command:
+      - watchfiles
+      - --filter
+      - python
+      - --target-type
+      - command
+      - python -m evebot.main
+      - /app/evebot
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+      WATCHFILES_POLL_DELAY_MS: "1000"
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ./evebot:/app/evebot
+      - ./config.yaml:/app/config.yaml:ro
+      - models:/models
+      - data:/app/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  tts_cache:
+  models:
+  data:

@@ -1,0 +1,66 @@
+# EveBot configuration. Precedence: environment / .env > this file > defaults.
+# Secrets (DISCORD_TOKEN, AI_NIM_API_KEY) belong in .env only.
+
+discord:
+  command_prefix: "!"
+  owner_ids: []                    # extra user IDs allowed to use owner commands
+  auto_leave_minutes: 5            # leave an empty voice channel after N minutes (0 = never)
+
+audio:
+  vad_threshold: 0.5
+  vad_min_speech_ms: 200           # shorter sounds (clicks, coughs) are ignored
+  vad_pre_roll_ms: 300
+  silence_ms: 700                  # pause that ends an utterance
+  command_silence_ms: 1200         # pause that ends a command spoken after the wake word alone
+  max_utterance_ms: 30000
+  min_utterance_ms: 350
+  min_rms: 0.004
+  duck_volume: 0.3                 # bot volume while somebody is talking (0..1)
+  duck_fade_ms: 150
+  duck_release_ms: 400             # silence needed before volume returns
+
+wake:
+  words: [evelynn, evelyn, eveline, evelin, evelynne, eve]
+  threshold: 0.8                   # fuzzy match for words longer than 5 letters; shorter ones must match exactly
+  min_query_words: 2               # fewer words than this (besides wake word/greeting) = wait for the command
+  follow_up_timeout_ms: 6000
+  queue_max: 3                     # queued requests while the bot is busy
+  ack_volume: 0.6                  # volume of the activation sound
+  stop_words: [stop, silence, quiet, enough, cancel, hush, shut up, be quiet, never mind, "that's enough"]
+  stop_max_words: 6                # a stop command must be this short (besides the wake word)
+
+stt:
+  model: large-v3-turbo
+  device: cuda                     # cuda | cpu | auto
+  compute_type: int8_float16       # int8 on cpu
+  beam_size: 5
+  cpu_threads: 4
+  language: en                     # speech in any other language is ignored
+  min_language_probability: 0.4
+  hotwords: "Evelynn, Eve"
+
+tts:
+  url: "http://tts:8880"
+  model: tts-1
+  voice: "clone:Evelynn"           # profile in voices/<name>/
+  sample_rate: 24000
+  speed: 1.0
+  timeout_s: 60
+
+ai:
+  nim_base_url: "https://integrate.api.nvidia.com/v1"
+  primary_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+  fallback_models:
+    - "google/gemma-3-12b-it"
+    - "z-ai/glm-5.3-flash"
+  max_tokens: 512
+  temperature: 0.8
+  top_p: 0.9
+  request_timeout_s: 30.0
+  first_token_timeout_s: 8.0
+  max_retries_per_model: 2
+  retry_backoff_base_s: 1.0
+  conversation_turns: 10
+
+logging:
+  level: INFO

@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+data/
+voices/*/*.wav
+voices/*/*.mp3

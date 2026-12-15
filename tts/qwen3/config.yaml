@@ -1,0 +1,25 @@
+# Qwen3-TTS server config (read by the "optimized" backend).
+# First start downloads the model into the tts_cache volume.
+default_model: 0.6B-Base
+
+models:
+  0.6B-Base:
+    hf_id: Qwen/Qwen3-TTS-12Hz-0.6B-Base
+    type: base
+
+optimization:
+  attention: sdpa              # flash_attention_2 is not installed in this image
+  use_compile: false           # true = faster after ~75 s compile on first start (needs a C compiler in the image)
+  compile_mode: default
+  use_cuda_graphs: false
+  use_fast_codebook: true
+  compile_codebook_predictor: false
+  streaming:
+    decode_window_frames: 80
+    emit_every_frames: 6       # lower = lower time-to-first-audio, higher GPU cost
+
+server:
+  host: "0.0.0.0"
+  port: 8880
+
+voices: []
