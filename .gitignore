@@ -6,3 +6,4 @@ __pycache__/
 data/
 voices/*/*.wav
 voices/*/*.mp3
+voices/*/meta.json
