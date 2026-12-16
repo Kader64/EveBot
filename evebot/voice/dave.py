@@ -88,9 +88,40 @@ def install() -> bool:
         wrap_decryptor(self)
 
     reader.AudioReader.__init__ = patched_init  # type: ignore[method-assign]
+    _guard_opus_decode()
     _installed = True
     log.info("DAVE receive patch installed")
     return True
+
+
+def _guard_opus_decode() -> None:
+    """One undecodable frame must not kill the packet router.
+
+    voice-recv does not catch ``OpusError``; the router thread dies and calls
+    ``stop_listening()``, so the bot silently stops hearing anyone.  Treat a bad frame as
+    20 ms of silence instead (and reset the decoder so its state stays sane).
+    """
+    from discord.ext.voice_recv import opus as vr_opus
+    from discord.opus import Decoder, OpusError
+
+    original = vr_opus.PacketDecoder._decode_packet
+    silence = bytes(Decoder.FRAME_SIZE)
+
+    @functools.wraps(original)
+    def safe_decode(self: Any, packet: Any) -> Any:
+        try:
+            return original(self, packet)
+        except OpusError as e:
+            stats["opus_error"] += 1
+            if stats["opus_error"] in (1, 10, 100) or stats["opus_error"] % 1000 == 0:
+                log.warning("Opus decode failed (%s) x%d - frame replaced with silence", e, stats["opus_error"])
+            try:
+                self._decoder = Decoder()
+            except Exception:  # pragma: no cover
+                pass
+            return packet, silence
+
+    vr_opus.PacketDecoder._decode_packet = safe_decode  # type: ignore[method-assign]
 
 
 def wrap_decryptor(audio_reader: Any) -> None:

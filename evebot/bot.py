@@ -41,7 +41,8 @@ class EveBot(commands.Bot):
         self.replier = Replier(self.llm, self.tts, self.actions)
         self.voice_manager = VoiceManager(self)
         self.started_at = time.time()
-        self._tts_ready_task: asyncio.Task | None = None
+        self.models_ready = asyncio.Event()
+        self._loading_task: asyncio.Task | None = None
 
     async def is_owner(self, user: discord.abc.User) -> bool:
         if user.id in self.settings.discord.owner_ids:
@@ -54,13 +55,26 @@ class EveBot(commands.Bot):
     async def setup_hook(self) -> None:
         dave.install()
         self._ensure_opus()
-        log.info("Loading models...")
-        await asyncio.gather(asyncio.to_thread(self.vad.load), asyncio.to_thread(self.stt.load))
         await self.llm.start()
         await self.tts.start()
-        self._tts_ready_task = asyncio.create_task(self.tts.wait_ready(), name="tts-ready")
         await self.add_cog(Commands(self))
-        log.info("Setup complete")
+        self._loading_task = asyncio.create_task(self._load_models(), name="load-models")
+
+    async def _load_models(self) -> None:
+        """Runs in the background so the bot is online right away (first start downloads ~1.6 GB)."""
+        try:
+            log.info("Loading models (first start downloads Whisper, this can take several minutes)...")
+            await asyncio.gather(asyncio.to_thread(self.vad.load), asyncio.to_thread(self.stt.load))
+            self.models_ready.set()
+            log.info("Speech models ready")
+            await self.wait_until_ready()
+            await self.change_presence(
+                status=discord.Status.online,
+                activity=discord.Activity(type=discord.ActivityType.listening, name="“Evelynn”"),
+            )
+            await self.tts.wait_ready()
+        except Exception:
+            log.exception("Model loading failed")
 
     @staticmethod
     def _ensure_opus() -> None:
@@ -76,7 +90,11 @@ class EveBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s in %d guild(s)", self.user, len(self.guilds))
-        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.listening, name="“Evelynn”"))
+        if not self.models_ready.is_set():
+            await self.change_presence(
+                status=discord.Status.dnd,
+                activity=discord.Game(name="Loading speech models..."),
+            )
 
     async def on_voice_state_update(self, member, before, after) -> None:
         await self.voice_manager.on_voice_state_update(member, before, after)
@@ -97,8 +115,8 @@ class EveBot(commands.Bot):
 
     async def close(self) -> None:
         log.info("Shutting down...")
-        if self._tts_ready_task:
-            self._tts_ready_task.cancel()
+        if self._loading_task:
+            self._loading_task.cancel()
         await self.voice_manager.leave_all()
         await self.llm.close()
         await self.tts.close()
@@ -117,6 +135,9 @@ class Commands(commands.Cog):
 
     @commands.command(name="cometome", aliases=["join", "come"], help="Join your voice channel")
     async def cometome(self, ctx: commands.Context) -> None:
+        if not self.bot.models_ready.is_set():
+            await ctx.reply("I'm still loading my models (the first start downloads ~1.6 GB). Check `docker compose logs -f evebot` and try again in a minute.")
+            return
         voice = getattr(ctx.author, "voice", None)
         if voice is None or voice.channel is None:
             await ctx.reply("Join a voice channel first.")
@@ -138,7 +159,7 @@ class Commands(commands.Cog):
     @commands.command(name="leave", aliases=["disconnect", "bye"], help="Leave the voice channel")
     async def leave(self, ctx: commands.Context) -> None:
         if await self.bot.voice_manager.leave(ctx.guild.id):
-            await ctx.reply("Until next time. 👋")
+            await ctx.reply("Until next time.")
         else:
             await ctx.reply("I'm not in a voice channel.")
 

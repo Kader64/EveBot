@@ -11,7 +11,7 @@ from evebot.config import Settings
 
 log = logging.getLogger("evebot")
 
-_QUIET = ("discord", "discord.ext.voice_recv", "httpx", "httpcore", "faster_whisper", "watchfiles")
+_QUIET = ("discord", "discord.ext.voice_recv", "httpx", "httpx2", "httpcore", "faster_whisper", "huggingface_hub", "hf_xet", "urllib3", "filelock", "watchfiles")
 
 
 def setup_logging(level: str) -> None:
