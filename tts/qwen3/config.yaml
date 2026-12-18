@@ -16,7 +16,7 @@ optimization:
   compile_codebook_predictor: false
   streaming:
     decode_window_frames: 80
-    emit_every_frames: 6       # lower = lower time-to-first-audio, higher GPU cost
+    emit_every_frames: 12      # higher = better real-time factor (smoother), slightly later first audio
 
 server:
   host: "0.0.0.0"

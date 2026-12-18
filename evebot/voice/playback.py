@@ -23,7 +23,13 @@ _SILENCE = bytes(FRAME_BYTES)
 
 
 class MixerSource(discord.AudioSource):
-    def __init__(self, gain: float, fade_step: float):
+    """Mixes speech and effects. Speech goes through a jitter buffer: playback of a reply starts only once\n    ``prebuffer_ms`` of audio is queued, and after an underrun (TTS slower than real time) it pauses cleanly\n    until ``rebuffer_ms`` is queued again instead of stuttering frame by frame."""
+
+    def __init__(self, gain: float, fade_step: float, prebuffer_ms: int = 600, rebuffer_ms: int = 400):
+        self._prebuffer = int(prebuffer_ms / 20) * FRAME_BYTES
+        self._rebuffer = int(rebuffer_ms / 20) * FRAME_BYTES
+        self._buffering = True
+        self._threshold = self._prebuffer
         self._lock = threading.Lock()
         self._speech = bytearray()
         self._effects = bytearray()
@@ -49,6 +55,7 @@ class MixerSource(discord.AudioSource):
                 return False
             old = self._close_speech() if self._speech_open else None
             self._speech.clear()
+            self._buffering, self._threshold = True, self._prebuffer
             self._speech_open, self._speech_finished, self._on_done = True, False, on_done
         if old:
             old()
@@ -96,13 +103,19 @@ class MixerSource(discord.AudioSource):
                 return b""
             speech = None
             if self._speech_open:
-                if len(self._speech) >= FRAME_BYTES:
+                if self._buffering and (len(self._speech) >= self._threshold or self._speech_finished):
+                    self._buffering = False
+                if self._buffering:
+                    speech = _SILENCE
+                elif len(self._speech) >= FRAME_BYTES:
                     speech = bytes(self._speech[:FRAME_BYTES])
                     del self._speech[:FRAME_BYTES]
                 elif self._speech_finished:
                     speech = bytes(self._speech).ljust(FRAME_BYTES, b"\x00") if self._speech else None
                     self._speech.clear()
                 else:
+                    # Underrun: wait until a safe amount of audio is buffered again.
+                    self._buffering, self._threshold = True, self._rebuffer
                     speech = _SILENCE
                 if self._speech_finished and not self._speech:
                     done_cb = self._close_speech()
@@ -154,6 +167,8 @@ class AudioPlayback:
         self._source: MixerSource | None = None
         self._ducked = False
         self._duck_volume = cfg.duck_volume
+        self._prebuffer_ms = getattr(cfg, "speech_prebuffer_ms", 600)
+        self._rebuffer_ms = getattr(cfg, "speech_rebuffer_ms", 400)
         self._step = (1.0 - cfg.duck_volume) / max(1.0, cfg.duck_fade_ms / 20)
 
     @property
@@ -187,7 +202,7 @@ class AudioPlayback:
 
         source = self._source
         if source is None or not source.begin_speech(on_done):
-            source = MixerSource(self._gain(), self._step)
+            source = MixerSource(self._gain(), self._step, self._prebuffer_ms, self._rebuffer_ms)
             source.begin_speech(on_done)
             self._start(source)
         return SpeechStream(source, done)
@@ -195,7 +210,7 @@ class AudioPlayback:
     def play_effect(self, pcm: bytes) -> None:
         source = self._source
         if source is None or not source.add_effect(pcm):
-            source = MixerSource(self._gain(), self._step)
+            source = MixerSource(self._gain(), self._step, self._prebuffer_ms, self._rebuffer_ms)
             source.add_effect(pcm)
             self._start(source)
 

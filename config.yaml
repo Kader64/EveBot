@@ -18,6 +18,8 @@ audio:
   duck_volume: 0.3                 # bot volume while somebody is talking (0..1)
   duck_fade_ms: 150
   duck_release_ms: 400             # silence needed before volume returns
+  speech_prebuffer_ms: 1000         # audio buffered before a reply starts (smoothness vs. latency)
+  speech_rebuffer_ms: 600          # audio buffered before resuming after a TTS underrun
 
 wake:
   words: [evelynn, evelyn, eveline, evelin, evelynne, eve]
@@ -49,10 +51,10 @@ tts:
 
 ai:
   nim_base_url: "https://integrate.api.nvidia.com/v1"
-  primary_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+  primary_model: "nvidia/nemotron-3-ultra-550b-a55b"
   fallback_models:
-    - "google/gemma-3-12b-it"
-    - "z-ai/glm-5.3-flash"
+    - "nvidia/nemotron-3.5-lightning-30b-a3b"
+    - "poolside/laguna-xs-2.1"
   max_tokens: 512
   temperature: 0.8
   top_p: 0.9

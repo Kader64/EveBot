@@ -70,7 +70,7 @@ class Replier:
         marks: dict[str, float] = {}
 
         async def produce() -> None:
-            think, splitter = ThinkFilter(), SentenceSplitter()
+            think, splitter = ThinkFilter(), SentenceSplitter(min_chars=60, first_min_chars=20, max_chars=260)
             try:
                 for _ in range(MAX_TOOL_ROUNDS):
                     calls: list[ToolCall] = []
@@ -99,8 +99,10 @@ class Replier:
                 if not text:
                     continue
                 resampler = StreamResampler(self.tts.cfg.sample_rate)
+                t0, samples = time.monotonic(), 0
                 try:
                     async for chunk in self.tts.stream(text):
+                        samples += chunk.size
                         pcm = resampler.feed(chunk)
                         if not pcm:
                             continue
@@ -114,6 +116,10 @@ class Replier:
                     if stream is not None:
                         stream.enqueue(tail + SENTENCE_GAP)
                     spoken.append(sentence)
+                    gen_s, audio_s = time.monotonic() - t0, samples / self.tts.cfg.sample_rate
+                    if audio_s:
+                        log.info("TTS %.1fs audio in %.1fs (RTF %.2f)%s", audio_s, gen_s, gen_s / audio_s,
+                                 " - SLOWER THAN REAL TIME" if gen_s > audio_s else "")
                 except TTSError as e:
                     log.error("TTS failed for %r: %s", text[:60], e)
             if stream is not None:
