@@ -28,8 +28,10 @@ class EveBot(commands.Bot):
         intents = discord.Intents.default()
         intents.message_content = True  # privileged: enable in the Developer Portal
         intents.voice_states = True
+        # Start as "Do Not Disturb / Loading..." so the bot never shows as available before it can talk.
         super().__init__(command_prefix=settings.discord.command_prefix, intents=intents,
-                         help_command=commands.DefaultHelpCommand())
+                         help_command=commands.DefaultHelpCommand(),
+                         status=discord.Status.dnd, activity=discord.Game(name="Loading..."))
         self.settings = settings
         models = settings.paths.models_dir
         self.vad = SileroVAD(models / "silero" / "silero_vad.onnx")
@@ -41,7 +43,8 @@ class EveBot(commands.Bot):
         self.replier = Replier(self.llm, self.tts, self.actions)
         self.voice_manager = VoiceManager(self)
         self.started_at = time.time()
-        self.models_ready = asyncio.Event()
+        self.models_ready = asyncio.Event()  # VAD + STT loaded
+        self.fully_ready = asyncio.Event()   # speech models loaded AND TTS server warmed up
         self._loading_task: asyncio.Task | None = None
 
     async def is_owner(self, user: discord.abc.User) -> bool:
@@ -60,19 +63,38 @@ class EveBot(commands.Bot):
         await self.add_cog(Commands(self))
         self._loading_task = asyncio.create_task(self._load_models(), name="load-models")
 
-    async def _load_models(self) -> None:
-        """Runs in the background so the bot is online right away (first start downloads ~1.6 GB)."""
-        try:
-            log.info("Loading models (first start downloads Whisper, this can take several minutes)...")
-            await asyncio.gather(asyncio.to_thread(self.vad.load), asyncio.to_thread(self.stt.load))
-            self.models_ready.set()
-            log.info("Speech models ready")
-            await self.wait_until_ready()
+    async def _set_presence(self) -> None:
+        """Online + listening when everything is ready, otherwise unavailable (DND) with "Loading..."."""
+        if self.fully_ready.is_set():
             await self.change_presence(
                 status=discord.Status.online,
                 activity=discord.Activity(type=discord.ActivityType.listening, name="“Evelynn”"),
             )
-            await self.tts.wait_ready()
+        else:
+            await self.change_presence(status=discord.Status.dnd, activity=discord.Game(name="Loading..."))
+
+    async def _load_models(self) -> None:
+        """Runs in the background. The bot stays DND "Loading..." until speech models AND TTS are ready."""
+        try:
+            log.info("Loading models (first start downloads Whisper, this can take several minutes)...")
+
+            async def load_speech() -> None:
+                await asyncio.gather(asyncio.to_thread(self.vad.load), asyncio.to_thread(self.stt.load))
+                self.models_ready.set()
+                log.info("Speech models ready")
+
+            # Speech models and the TTS server (compile + warm-up) load in parallel.
+            _, tts_ok = await asyncio.gather(load_speech(), self.tts.wait_ready())
+            await self.wait_until_ready()
+            if tts_ok:
+                self.fully_ready.set()
+                await self._set_presence()
+                log.info("EveBot is ready")
+            else:
+                await self.change_presence(
+                    status=discord.Status.dnd, activity=discord.Game(name="TTS unavailable")
+                )
+                log.error("TTS server is not ready; staying unavailable (check the evebot-tts container)")
         except Exception:
             log.exception("Model loading failed")
 
@@ -90,11 +112,8 @@ class EveBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s in %d guild(s)", self.user, len(self.guilds))
-        if not self.models_ready.is_set():
-            await self.change_presence(
-                status=discord.Status.dnd,
-                activity=discord.Game(name="Loading speech models..."),
-            )
+        if not self.fully_ready.is_set():
+            await self._set_presence()
 
     async def on_voice_state_update(self, member, before, after) -> None:
         await self.voice_manager.on_voice_state_update(member, before, after)
@@ -135,8 +154,8 @@ class Commands(commands.Cog):
 
     @commands.command(name="cometome", aliases=["join", "come"], help="Join your voice channel")
     async def cometome(self, ctx: commands.Context) -> None:
-        if not self.bot.models_ready.is_set():
-            await ctx.reply("I'm still loading my models (the first start downloads ~1.6 GB). Check `docker compose logs -f evebot` and try again in a minute.")
+        if not self.bot.fully_ready.is_set():
+            await ctx.reply("I'm still loading (speech models and voice engine). Try again in a minute.")
             return
         voice = getattr(ctx.author, "voice", None)
         if voice is None or voice.channel is None:

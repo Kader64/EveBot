@@ -9,11 +9,11 @@ models:
 
 optimization:
   attention: sdpa              # flash_attention_2 is not installed in this image
-  use_compile: false           # true = faster after ~75 s compile on first start (needs a C compiler in the image)
+  use_compile: true            # torch.compile: removes Python/kernel-launch overhead (needs a C compiler in the image; compiles at startup)
   compile_mode: default
-  use_cuda_graphs: false
+  use_cuda_graphs: true         # if the server crashes or audio is garbled, set to false
   use_fast_codebook: true
-  compile_codebook_predictor: false
+  compile_codebook_predictor: true
   streaming:
     decode_window_frames: 80
     emit_every_frames: 12      # higher = better real-time factor (smoother), slightly later first audio

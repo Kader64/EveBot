@@ -66,6 +66,8 @@ class AudioConfig(_Section):
     duck_volume: float = Field(0.3, ge=0, le=1)
     duck_fade_ms: int = Field(150, ge=20)
     duck_release_ms: int = Field(400, ge=0)
+    speech_prebuffer_ms: int = Field(600, ge=0)   # audio queued before a reply starts playing
+    speech_rebuffer_ms: int = Field(400, ge=0)    # audio queued before resuming after an underrun
 
 
 class WakeConfig(_Section):

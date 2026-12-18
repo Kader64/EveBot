@@ -6,7 +6,7 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 NUMBA_CACHE_DIR=/tmp/numba_cache
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git ffmpeg libsndfile1 sox curl libgomp1 tini \
+    git ffmpeg libsndfile1 sox curl libgomp1 tini build-essential \
     && rm -rf /var/lib/apt/lists/*
 
 ARG QWEN3_TTS_REPO=https://github.com/groxaxo/Qwen3-TTS-Openai-Fastapi.git
