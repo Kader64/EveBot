@@ -15,9 +15,6 @@ audio:
   max_utterance_ms: 30000
   min_utterance_ms: 350
   min_rms: 0.004
-  duck_volume: 0.3                 # bot volume while somebody is talking (0..1)
-  duck_fade_ms: 150
-  duck_release_ms: 400             # silence needed before volume returns
   speech_prebuffer_ms: 1000         # audio buffered before a reply starts (smoothness vs. latency)
   speech_rebuffer_ms: 600          # audio buffered before resuming after a TTS underrun
 
@@ -26,10 +23,7 @@ wake:
   threshold: 0.8                   # fuzzy match for words longer than 5 letters; shorter ones must match exactly
   min_query_words: 2               # fewer words than this (besides wake word/greeting) = wait for the command
   follow_up_timeout_ms: 6000
-  queue_max: 3                     # queued requests while the bot is busy
   ack_volume: 0.6                  # volume of the activation sound
-  stop_words: [stop, silence, quiet, enough, cancel, hush, shut up, be quiet, never mind, "that's enough"]
-  stop_max_words: 6                # a stop command must be this short (besides the wake word)
 
 stt:
   model: large-v3-turbo

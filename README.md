@@ -5,9 +5,9 @@ Discord voice assistant. It joins your voice channel, listens, and answers when 
 English only: speech in other languages is ignored.
 
 ```
-Discord voice ─► VAD ─► Whisper (large-v3-turbo) ─► wake word? ─► request queue ─► LLM (NVIDIA NIM)
-                                                                                        │
-Discord voice ◄─ ducking mixer ◄─ PCM stream ◄─ TTS server (Qwen3-TTS, voice clone) ◄───┘
+Discord voice ─► VAD ─► Whisper (large-v3-turbo) ─► wake word? ─► LLM (NVIDIA NIM)
+                                                                  │
+Discord voice ◄─ mixer ◄─ PCM stream ◄─ TTS server (Qwen3-TTS, voice clone) ◄┘
 ```
 
 ## Requirements
@@ -39,12 +39,11 @@ If you have several clips, pick the cleanest or join them into one file (up to ~
 |---|---|
 | “Hey Evelynn, tell me a joke” | Activation sound, the whole sentence is the request |
 | “Evelynn” (alone) | Activation sound, your next sentence is the request (6 s window) |
-| “Evelynn, stop” / “quiet” / “enough” / “shut up” / “never mind” | Stops talking and clears the queue |
 | Anything without the wake word | Ignored |
 
 - The wake word (`Evelynn`, `Evelyn`, `Eveline`, `Eve`, ...) works anywhere in the sentence. It is detected after you pause (~0.7 s).
-- The bot keeps listening while it talks. New requests are queued (max 3) and answered in order.
-- While anybody talks, the bot's volume drops to 30% and returns ~0.4 s after they stop. Use headphones: mic echo of the bot would keep it ducked.
+- While the bot answers it does not listen at all: anything said during the reply is lost, and a reply cannot be interrupted by voice. Wait for it to finish (or use `!leave`). Listening restarts from scratch right after the last word.
+- Only one request is handled at a time; there is no queue.
 
 Commands: `!join`, `!leave`, `!status`, and for owners `!clear` (memory), `!model [name]`, `!diag`, `!shutdown`.
 
@@ -69,12 +68,12 @@ The `qwen3` backend runs [Qwen3-TTS-Openai-Fastapi](https://github.com/groxaxo/Q
 ```
 evebot/
   main.py  config.py  bot.py        entry point, settings, Discord client and commands
-  voice/    session.py              per-guild loop: listen -> wake -> queue -> reply
-            receiver.py             Discord audio in, per-user segmentation
-            playback.py             audio out: mixer with ducking and effects
+  voice/    session.py              per-guild loop: listen -> wake -> reply -> listen
+            receiver.py             Discord audio in, per-user segmentation (paused while replying)
+            playback.py             audio out: mixer with effects
             manager.py  dave.py     join/leave, Discord E2EE (DAVE) glue
   speech/   vad.py  stt.py  wake.py  tts.py  audio.py
-  brain/    llm.py  persona.py  replier.py  memory.py  text.py  intents.py
+  brain/    llm.py  persona.py  replier.py  memory.py  text.py
   actions/  base.py  registry.py    voice actions on Discord (empty for now)
 tts/<backend>/                      TTS server images
 voices/evelynn/                     voice reference

@@ -63,9 +63,6 @@ class AudioConfig(_Section):
     max_utterance_ms: int = Field(30000, ge=1000)
     min_utterance_ms: int = Field(350, ge=0)
     min_rms: float = Field(0.004, ge=0)
-    duck_volume: float = Field(0.3, ge=0, le=1)
-    duck_fade_ms: int = Field(150, ge=20)
-    duck_release_ms: int = Field(400, ge=0)
     speech_prebuffer_ms: int = Field(600, ge=0)   # audio queued before a reply starts playing
     speech_rebuffer_ms: int = Field(400, ge=0)    # audio queued before resuming after an underrun
 
@@ -80,19 +77,11 @@ class WakeConfig(_Section):
     threshold: float = Field(0.8, ge=0, le=1)
     min_query_words: int = Field(2, ge=1)
     follow_up_timeout_ms: int = Field(6000, ge=500)
-    queue_max: int = Field(3, ge=1)
     ack_volume: float = Field(0.6, ge=0, le=1)
-    stop_words: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: [
-            "stop", "silence", "quiet", "enough", "cancel", "hush",
-            "shut up", "be quiet", "never mind", "that's enough",
-        ]
-    )
-    stop_max_words: int = Field(6, ge=1)
 
-    _csv_words = field_validator("words", "stop_words", mode="before")(_csv)
+    _csv_words = field_validator("words", mode="before")(_csv)
 
-    @field_validator("words", "stop_words")
+    @field_validator("words")
     @classmethod
     def _lower(cls, v: list[str]) -> list[str]:
         return [w.strip().lower() for w in v if w.strip()]

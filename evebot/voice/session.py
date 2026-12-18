@@ -1,11 +1,13 @@
-"""One voice session per guild: listen -> transcribe -> wake word -> request queue -> spoken reply.
+"""One voice session per guild: listen -> transcribe -> wake word -> spoken reply -> listen again.
 
-Every utterance of every user is transcribed (English only). When it contains the wake word anywhere:
-  - "stop"-style command  -> stop talking and clear the queue
-  - enough words          -> the whole sentence is queued as a request
-  - wake word alone       -> activation sound, then the same user's next utterance is the request
-Requests are answered one at a time; the bot keeps listening while it talks and only ducks its volume
-while somebody is speaking.
+The session is strictly half-duplex, so the GPU never runs STT and TTS at the same time:
+
+  LISTENING   audio is segmented by the VAD, every utterance is transcribed (English only).
+              Wake word + enough words  -> the whole sentence is the request.
+              Wake word alone           -> activation sound, the same user's next utterance is the request.
+  RESPONDING  as soon as a request is accepted, listening is switched off completely (incoming audio is
+              dropped before the VAD, nothing is transcribed). The LLM answer is synthesized and played;
+              only after the last audio frame has been played does the bot start listening again.
 """
 
 from __future__ import annotations
@@ -16,12 +18,11 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from evebot.actions.base import ActionContext
-from evebot.brain.intents import StopIntent
 from evebot.brain.replier import ReplyRequest, ReplyResult
 from evebot.speech import audio
 from evebot.speech.audio import rms
 from evebot.speech.vad import Utterance
-from evebot.speech.wake import WakeMatch, WakeWordMatcher
+from evebot.speech.wake import WakeWordMatcher
 from evebot.voice.playback import AudioPlayback, SpeechStream
 from evebot.voice.receiver import EveSink, VoiceReceiver
 
@@ -31,7 +32,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 REPLY_TIMEOUT_S = 180.0
-DUCK_POLL_S = 0.05
 
 
 class GuildVoiceSession:
@@ -43,40 +43,34 @@ class GuildVoiceSession:
         self.playback = AudioPlayback(voice_client, s.audio)
         self.memory = bot.memory.get(self.guild.id)
         self.matcher = WakeWordMatcher(s.wake.words, s.wake.threshold)
-        self.stop_intent = StopIntent(s.wake.stop_words, s.wake.stop_max_words)
         self.receiver = VoiceReceiver(
             bot.vad, s.audio, get_end_silence_ms=self._end_silence_ms, on_utterance=self._on_utterance
         )
         self._ack = audio.ack_sound(s.wake.ack_volume)
         self._error = audio.error_sound()
         self._utterances: asyncio.Queue[Utterance] = asyncio.Queue(maxsize=8)
-        self._requests: asyncio.Queue[ReplyRequest] = asyncio.Queue(maxsize=s.wake.queue_max)
         self._follow_up: tuple[int, float] | None = None  # (user id, deadline) after a bare wake word
-        self._reply_task: asyncio.Task | None = None
-        self._tasks: list[asyncio.Task] = []
+        self._task: asyncio.Task | None = None
+        self._responding = False
         self._stopped = False
         self.started_at = time.time()
         self.queries = 0
 
     async def start(self) -> None:
         self.receiver.start()
-        self._tasks = [
-            asyncio.create_task(self._listen_loop(), name="listen"),
-            asyncio.create_task(self._reply_loop(), name="reply"),
-            asyncio.create_task(self._duck_loop(), name="duck"),
-        ]
-        self.vc.listen(EveSink(asyncio.get_running_loop(), self.receiver.on_pcm))
+        self._task = asyncio.create_task(self._run(), name="voice-session")
+        self.vc.listen(EveSink(asyncio.get_running_loop(), self.receiver.on_pcm, self.receiver.is_active))
         log.info("Voice session started in %s", self.guild.name)
 
     async def stop(self) -> None:
         if self._stopped:
             return
         self._stopped = True
-        tasks = [*self._tasks, self._reply_task]
-        for task in tasks:
-            if task and not task.done():
-                task.cancel()
-        await asyncio.gather(*(t for t in tasks if t), return_exceptions=True)
+        task, self._task = self._task, None
+        if task and not task.done():
+            task.cancel()
+        if task:
+            await asyncio.gather(task, return_exceptions=True)
         try:
             if self.vc.is_listening():
                 self.vc.stop_listening()
@@ -86,6 +80,8 @@ class GuildVoiceSession:
         await self.receiver.stop()
         await self.memory.save()
         log.info("Voice session stopped in %s", self.guild.name)
+
+    # ------------------------------------------------------------------ listening
 
     def _end_silence_ms(self, uid: int) -> float:
         return self.audio_cfg.command_silence_ms if self._following_up(uid) else self.audio_cfg.silence_ms
@@ -99,101 +95,90 @@ class GuildVoiceSession:
             self._utterances.get_nowait()
         self._utterances.put_nowait(utt)
 
-    async def _listen_loop(self) -> None:
+    def _drain_utterances(self) -> None:
+        while not self._utterances.empty():
+            self._utterances.get_nowait()
+
+    async def _run(self) -> None:
+        """The only loop of the session. A reply is awaited right here, so while the bot answers nothing
+        is listened to or transcribed."""
         while True:
             utt = await self._utterances.get()
             try:
-                await self._handle(utt)
+                req = await self._handle(utt)
+                if req is not None:
+                    await self._respond(req)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("Utterance handling failed")
 
-    async def _handle(self, utt: Utterance) -> None:
+    async def _handle(self, utt: Utterance) -> ReplyRequest | None:
+        """Transcribes one utterance; returns a request if the bot should answer it."""
         if utt.speech_ms < self.audio_cfg.min_utterance_ms or rms(utt.to_numpy()) < self.audio_cfg.min_rms:
-            return
+            return None
         result = await self.bot.stt.transcribe(utt.pcm)
         if not result.text:
-            return
+            return None
         match = self.matcher.match(result.text)
         if match.matched:
-            self._on_wake(utt, result.text, match)
-        elif self._follow_up and self._follow_up[0] == utt.user_id and utt.started_at < self._follow_up[1]:
-            self._follow_up = None
-            self._enqueue(utt, result.text)
-        else:
-            log.debug("No wake word in %r", result.text)
-
-    def _on_wake(self, utt: Utterance, text: str, match: WakeMatch) -> None:
-        log.info("Wake word %r from %s: %r", match.token, utt.username, text)
-        if self.stop_intent.matches(text, match.rest_words):
-            log.info("Stop command from %s", utt.username)
-            self._follow_up = None
-            self._stop_all()
-            return
-        self.playback.play_effect(self._ack)
-        if len(match.rest_words) >= self.wake_cfg.min_query_words:
-            self._follow_up = None
-            self._enqueue(utt, text)
-        else:
+            log.info("Wake word %r from %s: %r", match.token, utt.username, result.text)
+            self.playback.play_effect(self._ack)
+            if len(match.rest_words) >= self.wake_cfg.min_query_words:
+                self._follow_up = None
+                return self._make_request(utt, result.text)
             self._follow_up = (utt.user_id, time.monotonic() + self.wake_cfg.follow_up_timeout_ms / 1000)
+            return None
+        if self._follow_up and self._follow_up[0] == utt.user_id and utt.started_at < self._follow_up[1]:
+            self._follow_up = None
+            return self._make_request(utt, result.text)
+        log.debug("No wake word in %r", result.text)
+        return None
 
-    def _enqueue(self, utt: Utterance, text: str) -> None:
+    def _make_request(self, utt: Utterance, text: str) -> ReplyRequest:
         ctx = ActionContext(self.bot, self.guild, self.guild.get_member(utt.user_id), self.vc.channel)
-        req = ReplyRequest(utt.user_id, utt.username, text, started=utt.ended_at, context=ctx)
-        try:
-            self._requests.put_nowait(req)
-        except asyncio.QueueFull:
-            log.warning("Request queue full; dropped request from %s", utt.username)
-            return
         self.queries += 1
+        return ReplyRequest(utt.user_id, utt.username, text, started=utt.ended_at, context=ctx)
 
-    def _stop_all(self) -> None:
-        while not self._requests.empty():
-            self._requests.get_nowait()
-        if self._reply_task and not self._reply_task.done():
-            self._reply_task.cancel()
-        self.playback.stop_speech()
-
-    async def _reply_loop(self) -> None:
-        while True:
-            req = await self._requests.get()
-            self._reply_task = asyncio.create_task(self._respond(req), name="respond")
-            await asyncio.wait({self._reply_task})
-            self._reply_task = None
+    # ------------------------------------------------------------------ responding
 
     async def _open_stream(self) -> SpeechStream:
         return self.playback.open_speech()
 
     async def _respond(self, req: ReplyRequest) -> None:
         log.info("Request from %s: %r", req.username, req.text)
+        # Deaf from here on: audio is dropped before the VAD and every half-finished or queued utterance is lost.
+        self._responding = True
+        self.receiver.pause()
+        self._drain_utterances()
         try:
-            async with asyncio.timeout(REPLY_TIMEOUT_S):
-                result = await self.bot.replier.reply(req, self.memory, self._open_stream)
-        except asyncio.CancelledError:
-            self.playback.stop_speech()
-            raise
-        except Exception as e:
-            log.exception("Reply crashed")
-            result = ReplyResult(False, error=f"{type(e).__name__}: {e}")
-        if result.ok:
-            await self.memory.save()
-        else:
-            log.error("Reply failed: %s", result.error)
-            self.playback.stop_speech()
-            self.playback.play_effect(self._error)
-
-    async def _duck_loop(self) -> None:
-        window = self.audio_cfg.duck_release_ms / 1000
-        while True:
-            await asyncio.sleep(DUCK_POLL_S)
-            self.playback.set_duck(self.receiver.anyone_talking(window))
+            try:
+                async with asyncio.timeout(REPLY_TIMEOUT_S):
+                    result = await self.bot.replier.reply(req, self.memory, self._open_stream)
+            except asyncio.CancelledError:
+                self.playback.stop_speech()
+                raise
+            except Exception as e:
+                log.exception("Reply crashed")
+                result = ReplyResult(False, error=f"{type(e).__name__}: {e}")
+            if result.ok:
+                await self.memory.save()
+            else:
+                log.error("Reply failed: %s", result.error)
+                self.playback.stop_speech()
+                self.playback.play_effect(self._error)
+        finally:
+            # The reply has been played to the end (or failed): start listening from scratch.
+            self._drain_utterances()
+            self._follow_up = None
+            self._responding = False
+            self.receiver.resume()
+            log.debug("Listening again")
 
     def status(self) -> dict[str, Any]:
         return {
             "channel": getattr(self.vc.channel, "name", None),
-            "speaking": self.playback.speaking,
-            "queued": self._requests.qsize(),
+            "state": "responding" if self._responding else "listening",
             "queries": self.queries,
             "memory_turns": len(self.memory),
             "uptime_s": int(time.time() - self.started_at),

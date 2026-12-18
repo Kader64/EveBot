@@ -1,8 +1,8 @@
 """Audio output to a Discord voice client.
 
 A single ``MixerSource`` is read by discord.py's player thread every 20 ms. It mixes the spoken reply
-(which can be ducked: faded down while people talk) with short effects such as the activation sound,
-so an effect never interrupts speech. The source ends by itself when nothing is left to play.
+with short effects such as the activation sound, so an effect never interrupts speech. The source ends
+by itself when nothing is left to play.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ _SILENCE = bytes(FRAME_BYTES)
 class MixerSource(discord.AudioSource):
     """Mixes speech and effects. Speech goes through a jitter buffer: playback of a reply starts only once\n    ``prebuffer_ms`` of audio is queued, and after an underrun (TTS slower than real time) it pauses cleanly\n    until ``rebuffer_ms`` is queued again instead of stuttering frame by frame."""
 
-    def __init__(self, gain: float, fade_step: float, prebuffer_ms: int = 600, rebuffer_ms: int = 400):
+    def __init__(self, prebuffer_ms: int = 600, rebuffer_ms: int = 400):
         self._prebuffer = int(prebuffer_ms / 20) * FRAME_BYTES
         self._rebuffer = int(rebuffer_ms / 20) * FRAME_BYTES
         self._buffering = True
@@ -36,8 +36,6 @@ class MixerSource(discord.AudioSource):
         self._speech_open = False
         self._speech_finished = False
         self._on_done: Callable[[], None] | None = None
-        self._gain = self._target = gain
-        self._step = fade_step
         self.ended = False
 
     @property
@@ -84,9 +82,6 @@ class MixerSource(discord.AudioSource):
             self._effects += pcm
             return True
 
-    def set_target(self, gain: float) -> None:
-        self._target = gain
-
     def stop(self) -> None:
         with self._lock:
             self.ended = True
@@ -132,13 +127,13 @@ class MixerSource(discord.AudioSource):
             done_cb()
         return frame
 
-    def _mix(self, speech: bytes | None, effect: bytes | None) -> bytes:
-        self._gain += max(-self._step, min(self._step, self._target - self._gain))
-        out = np.zeros(FRAME_BYTES // 2, dtype=np.int32)
-        if speech is not None:
-            out += (np.frombuffer(speech, dtype=np.int16) * self._gain).astype(np.int32)
-        if effect is not None:
-            out += np.frombuffer(effect, dtype=np.int16)
+    @staticmethod
+    def _mix(speech: bytes | None, effect: bytes | None) -> bytes:
+        if effect is None:
+            return speech if speech is not None else _SILENCE
+        if speech is None:
+            return effect
+        out = np.frombuffer(speech, dtype=np.int16).astype(np.int32) + np.frombuffer(effect, dtype=np.int16)
         return np.clip(out, -32768, 32767).astype(np.int16).tobytes()
 
     def is_opus(self) -> bool:
@@ -165,18 +160,15 @@ class AudioPlayback:
     def __init__(self, voice_client, cfg: AudioConfig):
         self.vc = voice_client
         self._source: MixerSource | None = None
-        self._ducked = False
-        self._duck_volume = cfg.duck_volume
-        self._prebuffer_ms = getattr(cfg, "speech_prebuffer_ms", 600)
-        self._rebuffer_ms = getattr(cfg, "speech_rebuffer_ms", 400)
-        self._step = (1.0 - cfg.duck_volume) / max(1.0, cfg.duck_fade_ms / 20)
+        self._prebuffer_ms = cfg.speech_prebuffer_ms
+        self._rebuffer_ms = cfg.speech_rebuffer_ms
 
     @property
     def speaking(self) -> bool:
         return bool(self._source and not self._source.ended and self._source.speech_open)
 
-    def _gain(self) -> float:
-        return self._duck_volume if self._ducked else 1.0
+    def _new_source(self) -> MixerSource:
+        return MixerSource(self._prebuffer_ms, self._rebuffer_ms)
 
     def _start(self, source: MixerSource) -> None:
         if not self.vc.is_connected():
@@ -202,7 +194,7 @@ class AudioPlayback:
 
         source = self._source
         if source is None or not source.begin_speech(on_done):
-            source = MixerSource(self._gain(), self._step, self._prebuffer_ms, self._rebuffer_ms)
+            source = self._new_source()
             source.begin_speech(on_done)
             self._start(source)
         return SpeechStream(source, done)
@@ -210,14 +202,9 @@ class AudioPlayback:
     def play_effect(self, pcm: bytes) -> None:
         source = self._source
         if source is None or not source.add_effect(pcm):
-            source = MixerSource(self._gain(), self._step, self._prebuffer_ms, self._rebuffer_ms)
+            source = self._new_source()
             source.add_effect(pcm)
             self._start(source)
-
-    def set_duck(self, ducked: bool) -> None:
-        self._ducked = ducked
-        if self._source:
-            self._source.set_target(self._gain())
 
     def stop_speech(self) -> None:
         if self._source:

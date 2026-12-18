@@ -21,18 +21,25 @@ IDLE_EVICT_S = 300.0
 
 
 class EveSink(voice_recv.AudioSink):
-    """Receives decoded 48 kHz stereo PCM on voice-recv's router thread; downmixes and resamples to 16 kHz."""
+    """Receives decoded 48 kHz stereo PCM on voice-recv's router thread; downmixes and resamples to 16 kHz.
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, on_pcm: Callable[[int, str, np.ndarray], None]):
+    While ``is_active()`` is false (the bot is answering) incoming audio is discarded immediately."""
+
+    def __init__(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        on_pcm: Callable[[int, str, np.ndarray], None],
+        is_active: Callable[[], bool],
+    ):
         super().__init__()
-        self._loop, self._on_pcm = loop, on_pcm
+        self._loop, self._on_pcm, self._is_active = loop, on_pcm, is_active
         self._resamplers: dict[int, soxr.ResampleStream] = {}
 
     def wants_opus(self) -> bool:
         return False
 
     def write(self, user, data) -> None:
-        if user is None or getattr(user, "bot", False) or not data.pcm:
+        if not self._is_active() or user is None or getattr(user, "bot", False) or not data.pcm:
             return
         stereo = np.frombuffer(data.pcm, dtype=np.int16)
         if stereo.size < 2:
@@ -73,6 +80,20 @@ class VoiceReceiver:
         self._on_utterance = on_utterance
         self._streams: dict[int, UtteranceSegmenter] = {}
         self._task: asyncio.Task | None = None
+        self._active = True
+
+    def is_active(self) -> bool:
+        return self._active
+
+    def pause(self) -> None:
+        """Stop listening: incoming audio is dropped and all partially recorded utterances are discarded."""
+        self._active = False
+        self._streams.clear()
+
+    def resume(self) -> None:
+        """Start listening again with clean VAD state."""
+        self._streams.clear()
+        self._active = True
 
     def start(self) -> None:
         if self._task is None:
@@ -104,6 +125,8 @@ class VoiceReceiver:
         return seg
 
     def on_pcm(self, uid: int, name: str, pcm16k: np.ndarray) -> None:
+        if not self._active:
+            return
         try:
             self._segmenter(uid, name).feed(pcm16k)
         except Exception:
@@ -112,10 +135,6 @@ class VoiceReceiver:
     def is_speaking(self, uid: int) -> bool:
         seg = self._streams.get(uid)
         return bool(seg and seg.in_speech)
-
-    def anyone_talking(self, window_s: float) -> bool:
-        now = time.monotonic()
-        return any(seg.talking(now, window_s) for seg in self._streams.values())
 
     async def _tick_loop(self) -> None:
         while True:

@@ -120,10 +120,6 @@ class UtteranceSegmenter:
     def in_speech(self) -> bool:
         return self._in_speech
 
-    def talking(self, now: float, window_s: float) -> bool:
-        """True while speech was detected within the last ``window_s`` seconds."""
-        return self._in_speech and now - self._last_voice < window_s
-
     def feed(self, pcm: np.ndarray, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         self.last_audio = now
