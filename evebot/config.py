@@ -1,6 +1,6 @@
 """Settings. Precedence: environment variables > .env > config.yaml > defaults.
 
-Each section has its own env prefix: DISCORD_*, AUDIO_*, WAKE_*, STT_*, TTS_*, AI_*, LOG_*, PATHS_*.
+Each section has its own env prefix: DISCORD_*, COMMANDS_*, AUDIO_*, WAKE_*, STT_*, TTS_*, AI_*, LOG_*, PATHS_*.
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, SecretStr, field_validator
@@ -50,6 +50,24 @@ class DiscordConfig(_Section):
     auto_leave_minutes: int = Field(5, ge=0)
 
     _csv_owners = field_validator("owner_ids", mode="before")(_csv)
+
+
+class CommandsConfig(_Section):
+    """Command system (``evebot.commands``). The commands themselves are defined in ``commands_file``,
+    spoken names of people in ``people_file``."""
+
+    model_config = SettingsConfigDict(env_prefix="COMMANDS_")
+
+    commands_file: Path = Path("commands.yaml")
+    people_file: Path = Path("people.yaml")
+    protected_user_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)  # nobody may target these
+    voice_enabled: bool = True            # voice commands (text commands are unaffected)
+    voice_router: Literal["tools", "tag"] = "tools"   # how the LLM signals a command, see brain/routing.py
+    voice_max_candidates: int = Field(25, ge=1)       # members listed to the LLM as possible targets
+    voicelines_dir: Path = Path("assets/voicelines")
+    voiceline_volume: float = Field(1.0, ge=0, le=1)
+
+    _csv_protected = field_validator("protected_user_ids", mode="before")(_csv)
 
 
 class AudioConfig(_Section):
@@ -161,6 +179,7 @@ class PathsConfig(_Section):
 
 _SECTIONS: dict[str, type[_Section]] = {
     "discord": DiscordConfig,
+    "commands": CommandsConfig,
     "audio": AudioConfig,
     "wake": WakeConfig,
     "stt": STTConfig,
@@ -173,6 +192,7 @@ _SECTIONS: dict[str, type[_Section]] = {
 
 class Settings(BaseModel):
     discord: DiscordConfig
+    commands: CommandsConfig
     audio: AudioConfig
     wake: WakeConfig
     stt: STTConfig

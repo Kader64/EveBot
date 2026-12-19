@@ -2,7 +2,7 @@
 
 Fallback chain: current model -> healthy others -> unhealthy others. Three consecutive failures mark a
 model unhealthy and a successful fallback is promoted to current. A stream can only fall back before
-its first token. Tool calls (for voice actions) are streamed back as ``ToolCall`` events.
+its first token. Tool calls (voice commands) are streamed back as ``ToolCall`` events.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ import logging
 import random
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Literal
 
 import httpx
@@ -35,25 +36,12 @@ class ToolCall:
 
 @dataclass(slots=True)
 class ChatMessage:
-    role: Literal["system", "user", "assistant", "tool"]
+    role: Literal["system", "user", "assistant"]
     content: str = ""
     user_id: int | None = None
     username: str | None = None
-    tool_calls: list[ToolCall] = field(default_factory=list)
-    tool_call_id: str | None = None
 
     def to_openai(self) -> dict:
-        if self.role == "tool":
-            return {"role": "tool", "tool_call_id": self.tool_call_id, "content": self.content}
-        if self.role == "assistant" and self.tool_calls:
-            return {
-                "role": "assistant",
-                "content": self.content or None,
-                "tool_calls": [
-                    {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
-                    for c in self.tool_calls
-                ],
-            }
         content = f"[{self.username}]: {self.content}" if self.role == "user" and self.username else self.content
         return {"role": self.role, "content": content}
 
@@ -68,14 +56,6 @@ class ChatMessage:
     @classmethod
     def system(cls, content: str) -> ChatMessage:
         return cls("system", content)
-
-    @classmethod
-    def assistant_tool_calls(cls, calls: list[ToolCall]) -> ChatMessage:
-        return cls("assistant", tool_calls=calls)
-
-    @classmethod
-    def tool_result(cls, call_id: str, content: str) -> ChatMessage:
-        return cls("tool", content, tool_call_id=call_id)
 
 
 @dataclass(slots=True)
@@ -162,11 +142,12 @@ class NIMClient:
             for attempt in range(self.cfg.max_retries_per_model + 1):
                 started = False
                 try:
-                    async for item in self._stream_once(model, messages, tools):
-                        if not started:
-                            started = True
-                            await self._record_success(model)
-                        yield item
+                    async with aclosing(self._stream_once(model, messages, tools)) as events:
+                        async for item in events:
+                            if not started:
+                                started = True
+                                await self._record_success(model)
+                            yield item
                     if not started:
                         raise NIMError("empty response")
                     return
@@ -184,6 +165,11 @@ class NIMClient:
                         await asyncio.sleep(delay * (0.5 + random.random() / 2))
             await self._record_failure(model, last or RuntimeError("unknown"))
         raise AllModelsFailed(f"All NIM models failed. Last error: {last}")
+
+    async def probe(self, model: str, messages: list[ChatMessage], tools: list[dict] | None = None) -> list[str | ToolCall]:
+        """One attempt against one specific model, with no retries and no effect on model health (diagnostics)."""
+        async with aclosing(self._stream_once(model, messages, tools)) as events:
+            return [item async for item in events]
 
     async def _stream_once(self, model: str, messages: list[ChatMessage], tools: list[dict] | None) -> AsyncIterator[str | ToolCall]:
         payload = {

@@ -1,7 +1,8 @@
 """Turns a text request into speech: LLM stream -> sentences -> TTS stream -> playback.
 
-LLM generation and synthesis overlap: audio starts after the first sentence. When the LLM asks for a
-tool (voice action), it is executed through the ActionRegistry and its result is fed back.
+LLM generation and synthesis overlap: audio starts after the first sentence. The same LLM call may
+instead answer with a command (see ``brain.routing``); the Replier then returns the intent without
+speaking and leaves executing it, and the recorded answer, to the voice pipeline.
 """
 
 from __future__ import annotations
@@ -10,23 +11,22 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Protocol
 
 import numpy as np
 
-from evebot.actions.base import ActionContext
-from evebot.actions.registry import ActionRegistry
 from evebot.brain.llm import ChatMessage, NIMClient, ToolCall
 from evebot.brain.memory import ConversationMemory
 from evebot.brain.persona import build_messages
+from evebot.brain.routing import CommandIntent, IntentRouter
 from evebot.brain.text import SentenceSplitter, ThinkFilter, clean_for_tts
 from evebot.speech.audio import DISCORD_RATE, StreamResampler
 from evebot.speech.tts import TTSClient, TTSError
 
 log = logging.getLogger(__name__)
 
-MAX_TOOL_ROUNDS = 3
 SENTENCE_GAP = bytes(int(0.08 * DISCORD_RATE) * 4)
 
 
@@ -42,7 +42,7 @@ class ReplyRequest:
     username: str
     text: str
     started: float = field(default_factory=time.monotonic)  # when the user stopped speaking
-    context: ActionContext | None = None
+    context: object | None = None  # opaque: handed to the IntentRouter and the command executor
 
 
 @dataclass(slots=True)
@@ -50,11 +50,12 @@ class ReplyResult:
     ok: bool
     text: str = ""
     error: str = ""
+    command: CommandIntent | None = None  # set when the model chose a command instead of speaking
 
 
 class Replier:
-    def __init__(self, llm: NIMClient, tts: TTSClient, actions: ActionRegistry):
-        self.llm, self.tts, self.actions = llm, tts, actions
+    def __init__(self, llm: NIMClient, tts: TTSClient, router: IntentRouter | None = None):
+        self.llm, self.tts, self.router = llm, tts, router
 
     async def reply(
         self,
@@ -64,31 +65,53 @@ class Replier:
         on_first_audio: Callable[[], None] | None = None,
     ) -> ReplyResult:
         user_msg = ChatMessage.from_user(req.user_id, req.username, req.text)
-        messages = build_messages(memory.history(), user_msg)
+        plan = self.router.plan(req.context) if self.router else None
+        messages = build_messages(memory.history(), user_msg, plan.system_prompt if plan else None)
         spoken: list[str] = []
+        commands: list[CommandIntent] = []
         sentences: asyncio.Queue[str | None] = asyncio.Queue()
         marks: dict[str, float] = {}
 
         async def produce() -> None:
             think, splitter = ThinkFilter(), SentenceSplitter(min_chars=60, first_min_chars=20, max_chars=260)
+            tag_parser = plan.new_tag_parser() if plan else None
+            queued = 0
+
+            async def emit(text: str) -> None:
+                nonlocal queued
+                for s in splitter.feed(text):
+                    queued += 1
+                    await sentences.put(s)
+
             try:
-                for _ in range(MAX_TOOL_ROUNDS):
-                    calls: list[ToolCall] = []
-                    async for item in self.llm.stream(messages, self.actions.specs() or None):
+                async with aclosing(self.llm.stream(messages, plan.tools if plan else None)) as events:
+                    async for item in events:
                         if isinstance(item, ToolCall):
-                            calls.append(item)
+                            intent = plan.intent_from_tool(item) if plan else None
+                            if intent is not None and queued:
+                                log.warning("Command %s ignored: the model had already started speaking", item.name)
+                            elif intent is not None:
+                                commands.append(intent)
+                                return
                             continue
                         marks.setdefault("llm_first_token", time.monotonic())
-                        for s in splitter.feed(think.feed(item)):
-                            await sentences.put(s)
-                    for s in splitter.feed(think.flush()) + splitter.flush():
-                        await sentences.put(s)
-                    if not calls:
-                        break
-                    messages.append(ChatMessage.assistant_tool_calls(calls))
-                    for call in calls:
-                        log.info("Action requested: %s %s", call.name, call.arguments)
-                        messages.append(ChatMessage.tool_result(call.id, await self.actions.run(call, req.context)))
+                        text = think.feed(item)
+                        if tag_parser:
+                            text, intent = tag_parser.feed(text)
+                            if intent is not None:
+                                commands.append(intent)
+                                return
+                        await emit(text)
+                text = think.flush()
+                if tag_parser:
+                    text, intent = tag_parser.feed(text)
+                    if intent is not None:
+                        commands.append(intent)
+                        return
+                    text += tag_parser.finish()
+                await emit(text)
+                for s in splitter.flush():
+                    await sentences.put(s)
             finally:
                 await sentences.put(None)
 
@@ -141,6 +164,9 @@ class Replier:
             self._remember(memory, user_msg, spoken)
             return ReplyResult(False, error=str(e))
 
+        if commands:
+            log.info("Voice command intent: %s %s", commands[0].name, commands[0].args)
+            return ReplyResult(True, command=commands[0])  # not remembered: keeps the persona's memory clean
         if not spoken:
             return ReplyResult(False, error="no audio produced")
         self._remember(memory, user_msg, spoken)

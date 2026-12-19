@@ -3,7 +3,9 @@ __pycache__/
 *.pyc
 *.egg-info/
 .venv/
-data/
+data/*
+!data/.gitkeep
 voices/*/*.wav
 voices/*/*.mp3
 voices/*/meta.json
+assets/voicelines/*/gen-*.wav

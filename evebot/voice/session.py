@@ -17,7 +17,6 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from evebot.actions.base import ActionContext
 from evebot.brain.replier import ReplyRequest, ReplyResult
 from evebot.speech import audio
 from evebot.speech.audio import rms
@@ -136,7 +135,7 @@ class GuildVoiceSession:
         return None
 
     def _make_request(self, utt: Utterance, text: str) -> ReplyRequest:
-        ctx = ActionContext(self.bot, self.guild, self.guild.get_member(utt.user_id), self.vc.channel)
+        ctx = self.bot.command_system.voice_context(self.guild.get_member(utt.user_id), self.vc.channel)
         self.queries += 1
         return ReplyRequest(utt.user_id, utt.username, text, started=utt.ended_at, context=ctx)
 
@@ -154,7 +153,7 @@ class GuildVoiceSession:
         try:
             try:
                 async with asyncio.timeout(REPLY_TIMEOUT_S):
-                    result = await self.bot.replier.reply(req, self.memory, self._open_stream)
+                    result = await self.bot.voice_pipeline.run(req, self.memory, self._open_stream)
             except asyncio.CancelledError:
                 self.playback.stop_speech()
                 raise

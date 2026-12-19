@@ -1,0 +1,14 @@
+# Spoken names (aliases) for people, used by voice commands ("Evelynn, mute Johnny").
+# Nicknames are often hard to say, so teach the bot the names you actually use.
+#
+# user:     Discord user ID (preferred: Settings > Advanced > Developer Mode, right click > Copy User ID)
+#           or the exact username. The alias then points to that person on every server the bot is on.
+# aliases:  any number of names / nicknames; also given to the speech recognition as hints.
+#
+# Check what the bot understood with "!aliases" (owner only). Unmatched entries are logged at startup.
+
+people: []
+#  - user: 123456789012345678
+#    aliases: [John, Johnny]
+#  - user: some_username
+#    aliases: [Mike]

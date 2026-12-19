@@ -31,5 +31,8 @@ Nice? You are the only one here I haven't thought about eating. Take it as a com
 """
 
 
-def build_messages(history: list[ChatMessage], new_message: ChatMessage) -> list[ChatMessage]:
-    return [ChatMessage.system(SYSTEM_PROMPT), *history, new_message]
+def build_messages(
+    history: list[ChatMessage], new_message: ChatMessage, extra_system: str | None = None
+) -> list[ChatMessage]:
+    system = SYSTEM_PROMPT if not extra_system else f"{SYSTEM_PROMPT}\n{extra_system}"
+    return [ChatMessage.system(system), *history, new_message]

@@ -1,0 +1,159 @@
+# EveBot - every command of the bot: control of the bot itself and server management.
+#
+# Text: "!mute John". Voice (only commands that act on people): "Evelynn, mute John".
+# Saving this file restarts the dev bot. Mistakes are reported at startup with the offending key.
+#
+# commands.<name>:
+#   enabled:      false switches the command off completely (text and voice). Default true.
+#   handler:      the code behind it (see evebot/commands/handlers/):
+#                   bot control:  bot_join | bot_leave | bot_status | bot_clear_memory | bot_model |
+#                                 bot_diag | bot_shutdown | show_aliases
+#                   on members:   voice_state | send_dm
+#   params:       handler settings, e.g. voice_state: mute / deafen (true = on, false = off) or disconnect: true
+#   description:  shown in !help and given to the AI so it knows when to use the command
+#   aliases:      other text names (lowercase, a-z 0-9 _)
+#   text / voice: false disables the command for that channel only. Default true.
+#   owner_only:   only the bot owner may use it
+#   permissions:  Discord permissions required of the speaker AND of the bot, e.g. [mute_members]
+#   cooldown_s:   seconds between uses per person
+#   voice_examples: sample phrases shown to the AI (optional, helps with similar commands)
+
+
+commands:
+  # ------------------------------------------------------------------ the bot itself
+  join:
+    handler: bot_join
+    aliases: [come]
+    voice: false
+    description: "Join your voice channel"
+
+  leave:
+    handler: bot_leave
+    aliases: [disconnect, bye]
+    voice: false
+    description: "Leave the voice channel"
+
+  status:
+    handler: bot_status
+    aliases: [state]
+    voice: false
+    description: "Show bot status"
+
+  clear:
+    handler: bot_clear_memory
+    aliases: [clr]
+    owner_only: true
+    voice: false
+    description: "Clear conversation memory (owner)"
+
+  model:
+    handler: bot_model
+    owner_only: true
+    voice: false
+    description: "Show or switch the LLM (owner)"
+
+  diag:
+    handler: bot_diag
+    owner_only: true
+    voice: false
+    description: "Voice diagnostics: DAVE / opus (owner)"
+
+  shutdown:
+    handler: bot_shutdown
+    aliases: [exit]
+    owner_only: true
+    voice: false
+    description: "Shut the bot down (owner)"
+
+  aliases:
+    handler: show_aliases
+    owner_only: true
+    voice: false
+    description: "Show the spoken-name aliases of people.yaml resolved on this server (owner)"
+
+  # ------------------------------------------------------------------
+  mute:
+    handler: voice_state
+    params: {mute: true}
+    description: "Server-mute a member: nobody can hear them in voice chat."
+    permissions: [mute_members]
+    voice_examples: ["mute John", "turn Mike's microphone off"]
+
+  unmute:
+    handler: voice_state
+    params: {mute: false}
+    description: "Remove the server mute from a member."
+    permissions: [mute_members]
+    voice_examples: ["unmute John", "let Mike talk again"]
+
+  deafen:
+    handler: voice_state
+    params: {deafen: true}
+    description: "Server-deafen a member: they can no longer hear anyone in voice chat."
+    permissions: [deafen_members]
+    voice_examples: ["deafen John"]
+
+  undeafen:
+    handler: voice_state
+    params: {deafen: false}
+    description: "Remove the server deafen from a member."
+    permissions: [deafen_members]
+    voice_examples: ["undeafen John", "let Mike hear us again"]
+
+  silence:
+    handler: voice_state
+    params: {mute: true, deafen: true}
+    description: "Server-mute AND server-deafen a member at the same time."
+    permissions: [mute_members, deafen_members]
+    voice_examples: ["mute and deafen John", "silence John completely"]
+
+  unsilence:
+    handler: voice_state
+    params: {mute: false, deafen: false}
+    description: "Remove both the server mute and the server deafen from a member."
+    permissions: [mute_members, deafen_members]
+    voice_examples: ["unmute and undeafen John", "restore John completely"]
+
+  kick:
+    handler: voice_state
+    params: {disconnect: true}
+    description: "Disconnect a member from their voice channel. This is not a server kick: they can rejoin."
+    permissions: [move_members]
+    voice_examples: ["kick John out of the channel", "disconnect Mike", "throw Sam out of voice"]
+
+  dm:
+    handler: send_dm
+    aliases: [tell]
+    description: "Send a private direct message with the given text to a member."
+    cooldown_s: 30
+    voice_examples: ["tell John that dinner is ready", "send Mike a message saying I'll be late"]
+    # params:
+    #   template: "💬 Message from **{sender}** (via EveBot):\n{text}"
+    #   max_length: 500
+
+# Recorded answers for voice commands. At startup the bot renders every line that has no file yet with the
+# TTS voice (tts.voice in config.yaml) and stays "Loading..." until they exist. Edit a text or change the
+# voice, restart, and the affected lines are re-rendered (file names carry a hash of text + voice).
+# The answer never says WHICH permission is missing.
+# Own recordings: drop any 16-bit WAV into assets/voicelines/<category>/ - they are used too.
+voicelines:
+  success:
+    - "Done, darling."
+    - "Consider it handled."
+    - "As you wish."
+    - "Taken care of."
+  denied:
+    - "Cute try, darling, but you don't have the authority for that."
+    - "No. You don't hold that kind of power."
+    - "Sorry, sweetheart. That is above your pay grade."
+    - "Nice attempt. Denied."
+  not_found:
+    - "I can't find anyone by that name."
+    - "Who? I don't see anyone like that."
+    - "That name doesn't ring a bell. Try again, darling."
+    - "I looked everywhere. No one matches."
+  failed:
+    - "Something went wrong. I couldn't do that."
+    - "That didn't work. Not my fault, I promise."
+    - "I tried, but it just won't happen right now."
+    - "Hm. Something is in my way. It didn't work."

@@ -6,6 +6,16 @@ discord:
   owner_ids: []                    # extra user IDs allowed to use owner commands
   auto_leave_minutes: 5            # leave an empty voice channel after N minutes (0 = never)
 
+commands:                          # what the commands are and do: commands.yaml
+  commands_file: commands.yaml     # command definitions, enable/disable, permissions, aliases
+  people_file: people.yaml         # spoken names (aliases) of members
+  protected_user_ids: []           # user IDs nobody can target with commands
+  voice_enabled: true              # false = text commands only
+  voice_router: tools              # tools = native function calling | tag = [[CMD ...]] tags (see evebot.commands.cli.probe_llm)
+  voice_max_candidates: 25         # members listed to the LLM as possible targets
+  voicelines_dir: assets/voicelines
+  voiceline_volume: 1.0
+
 audio:
   vad_threshold: 0.5
   vad_min_speech_ms: 200           # shorter sounds (clicks, coughs) are ignored

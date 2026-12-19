@@ -35,7 +35,14 @@ class FasterWhisperSTT:
         self.cfg = cfg
         self.download_dir = Path(download_dir)
         self._model = None
+        self._hotwords = cfg.hotwords
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stt")
+
+    def add_hotwords(self, words: list[str], limit: int = 30) -> None:
+        """Extra words (e.g. spoken names of members) the recogniser should expect."""
+        base = [w.strip() for w in self.cfg.hotwords.split(",") if w.strip()]
+        merged = list(dict.fromkeys([*base, *words]))[:limit]
+        self._hotwords = ", ".join(merged)
 
     def load(self) -> None:
         from faster_whisper import WhisperModel
@@ -62,7 +69,7 @@ class FasterWhisperSTT:
             condition_on_previous_text=False,
             without_timestamps=True,
             vad_filter=False,
-            hotwords=self.cfg.hotwords or None,
+            hotwords=self._hotwords or None,
         )
         lang, prob = info.language, info.language_probability
         if lang != self.cfg.language or prob < self.cfg.min_language_probability:

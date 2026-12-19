@@ -32,11 +32,14 @@ services:
     command:
       - watchfiles
       - --filter
-      - python
+      - default                    # also restart on .yaml changes (not only .py)
       - --target-type
       - command
       - python -m evebot.main
       - /app/evebot
+      - /app/config.yaml
+      - /app/commands.yaml
+      - /app/people.yaml
     environment:
       WATCHFILES_FORCE_POLLING: "true"
       WATCHFILES_POLL_DELAY_MS: "1000"
@@ -44,8 +47,11 @@ services:
     volumes:
       - ./evebot:/app/evebot
       - ./config.yaml:/app/config.yaml:ro
+      - ./commands.yaml:/app/commands.yaml:ro
+      - ./people.yaml:/app/people.yaml:ro
+      - ./assets:/app/assets       # voice-command answers (written by the gen_voicelines script)
+      - ./data:/app/data           # conversation memory: data/memory/<server id>.json
       - models:/models
-      - data:/app/data
     deploy:
       resources:
         reservations:
@@ -57,4 +63,3 @@ services:
 volumes:
   tts_cache:
   models:
-  data:
