@@ -55,9 +55,9 @@ tts:
 
 ai:
   nim_base_url: "https://integrate.api.nvidia.com/v1"
-  primary_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+  primary_model: "nvidia/nemotron-3-ultra-550b-a55b"
   fallback_models:
-    - "nvidia/nemotron-3-ultra-550b-a55b"
+    - "nvidia/nemotron-3.5-lightning-30b-a3b"
     - "poolside/laguna-xs-2.1"
   max_tokens: 512
   temperature: 0.8
