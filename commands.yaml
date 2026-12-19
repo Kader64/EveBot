@@ -20,7 +20,7 @@
 
 
 commands:
-  # ------------------------------------------------------------------ the bot itself
+# -----------------------------BOT-----------------------------
   join:
     handler: bot_join
     aliases: [come]
@@ -71,7 +71,7 @@ commands:
     voice: false
     description: "Show the spoken-name aliases of people.yaml resolved on this server (owner)"
 
-  # ------------------------------------------------------------------
+# -----------------------------COMMANDS-----------------------------
   mute:
     handler: voice_state
     params: {mute: true}
@@ -131,11 +131,10 @@ commands:
     #   template: "💬 Message from **{sender}** (via EveBot):\n{text}"
     #   max_length: 500
 
+
 # Recorded answers for voice commands. At startup the bot renders every line that has no file yet with the
 # TTS voice (tts.voice in config.yaml) and stays "Loading..." until they exist. Edit a text or change the
 # voice, restart, and the affected lines are re-rendered (file names carry a hash of text + voice).
-# The answer never says WHICH permission is missing.
-# Own recordings: drop any 16-bit WAV into assets/voicelines/<category>/ - they are used too.
 voicelines:
   success:
     - "Done, darling."

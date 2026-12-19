@@ -19,10 +19,11 @@ Discord voice ◄─ mixer ◄─ PCM stream ◄─ TTS server (Qwen3-TTS, voice
 ## Quick start
 
 1. Copy `.env.example` to `.env` and set `DISCORD_TOKEN` and `AI_NIM_API_KEY`.
-2. Add the voice reference (see below).
-3. `docker compose up --build -d`, then `docker compose logs -f`.
+2. Copy `people.example.yaml` to `people.yaml` and fill in your server members (optional, for spoken names).
+3. Add the voice reference (see below).
+4. `docker compose up --build -d`, then `docker compose logs -f`.
    The first start downloads Whisper (~1.6 GB) and the TTS model into Docker volumes.
-4. In Discord, join a voice channel and type `!join`.
+5. In Discord, join a voice channel and type `!join`.
 
 ### Voice reference (`voices/evelynn/`)
 
@@ -81,7 +82,8 @@ evebot/
             handlers/               code behind a command (bot_control.py, moderation.py)
             people.py  resolver.py  spoken names -> members   voicelines.py  voicegen.py  recorded answers
             cli/                    gen_voicelines.py, probe_llm.py
-commands.yaml  people.yaml          command definitions, spoken names of members
+commands.yaml  people.example.yaml  command definitions, template for spoken names of members
+people.yaml                         local spoken names of members (gitignored; copy from people.example.yaml)
 assets/voicelines/<status>/*.wav    recorded answers for voice commands (generated at startup)
 data/                               conversation memory: data/memory/<server id>.json (bind mount)
 tts/<backend>/                      TTS server images
@@ -133,9 +135,11 @@ do say it.
 
 ### Spoken names (`people.yaml`)
 
+Copy `people.example.yaml` to `people.yaml`:
+
 ```yaml
 people:
-  - user: 123456789012345678       # user ID (or exact username)
+- user: 123456789012345678       # user ID (or exact username)
     aliases: [John, Johnny]
 ```
 An alias finds the person, appears in the LLM prompt next to the member and is added to the Whisper
@@ -171,7 +175,7 @@ fails both modes should not be the primary model while voice commands are enable
 
 1. Developer Portal -> Bot -> enable **Server Members Intent** (next to Message Content).
 2. Give the bot Mute Members, Deafen Members and Move Members (role or invite link).
-3. Fill in `people.yaml`, then run `probe_llm` once to choose `voice_router`.
+3. Copy `people.example.yaml` to `people.yaml` and fill it in, then run `probe_llm` once to choose `voice_router`.
 4. First start renders the voice lines (watch the logs); later starts only check the files.
 
 ## Docker cheat sheet
@@ -195,5 +199,3 @@ docker compose down -v                stop and delete downloaded models (convers
 - **“No member matching ...” by voice:** only people in the bot's channel are candidates; check `!aliases`, and that the Server Members Intent is enabled.
 - **YAML edits not picked up:** single-file mounts break when an editor replaces the file instead of writing into it; save in place or `docker compose restart evebot`.
 - **Voice receive does not work:** `!diag` shows the DAVE status; check `discord.py` / `davey` versions.
-
-> *Disclaimer: This is an unofficial fan project. League of Legends and Evelynn are trademarks or registered trademarks of Riot Games, Inc. This project is not endorsed by or affiliated with Riot Games.*

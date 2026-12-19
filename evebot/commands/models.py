@@ -20,7 +20,7 @@ class Status(StrEnum):
     FAILED = "failed"
 
 
-_ICONS = {Status.OK: "✅", Status.DENIED: "⛔", Status.NOT_FOUND: "🔍", Status.FAILED: "⚠️"}
+#_ICONS = {Status.OK: "✅", Status.DENIED: "⛔", Status.NOT_FOUND: "🔍", Status.FAILED: "⚠️"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +47,8 @@ class Outcome:
 
     def render(self) -> str:
         """Text for the Discord chat."""
-        return f"{_ICONS[self.status]} {self.message}".strip()
+        # return f"{_ICONS[self.status]} {self.message}".strip()
+        return f"{self.message}".strip()
 
 
 Source = Literal["text", "voice"]

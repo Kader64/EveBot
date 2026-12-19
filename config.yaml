@@ -55,10 +55,10 @@ tts:
 
 ai:
   nim_base_url: "https://integrate.api.nvidia.com/v1"
-  primary_model: "nvidia/nemotron-3-ultra-550b-a55b"
+  primary_model: "qwen4-35b-a3b"
   fallback_models:
-    - "nvidia/nemotron-3.5-lightning-30b-a3b"
-    - "poolside/laguna-xs-2.1"
+    - "nvidia/nemotron-3-ultra-550b-a55b"
+    - "nemotron-3-nano-omni-30b-a3b-reasoning"
   max_tokens: 512
   temperature: 0.8
   top_p: 0.9

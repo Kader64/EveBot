@@ -41,7 +41,9 @@ class VoiceStateHandler(CommandHandler):
     async def run(self, call: HandlerCall) -> Outcome:
         member: discord.Member = call.args["target"]
         if member.voice is None or member.voice.channel is None:
-            return Outcome.not_found(f"**{member.display_name}** is not in a voice channel.")
+            return Outcome.not_found(
+                f"**{member.display_name}** isn't even in a voice channel. Hard to touch someone who isn't here."
+            )
         p = self.params
         try:
             if p.disconnect:
@@ -50,7 +52,9 @@ class VoiceStateHandler(CommandHandler):
                 changes = {k: v for k, v in (("mute", p.mute), ("deafen", p.deafen)) if v is not None}
                 await member.edit(reason=_reason(call.ctx), **changes)
         except discord.Forbidden:
-            return Outcome.failed(f"Discord refused to change **{member.display_name}** (permissions or role order).")
+            return Outcome.failed(
+                f"Discord wouldn't let me touch **{member.display_name}** (permissions or role order). Shame."
+            )
         except discord.HTTPException as e:
             return Outcome.failed(f"Discord error while changing **{member.display_name}**: {e.text or e.status}")
         return Outcome.ok(self._summary(member))
@@ -58,13 +62,13 @@ class VoiceStateHandler(CommandHandler):
     def _summary(self, member: discord.Member) -> str:
         p, name = self.params, member.display_name
         if p.disconnect:
-            return f"Disconnected **{name}** from voice."
+            return f"**{name}** has been shown the door."
         parts = []
         if p.mute is not None:
-            parts.append("muted" if p.mute else "unmuted")
+            parts.append("silenced" if p.mute else "allowed to speak again")
         if p.deafen is not None:
-            parts.append("deafened" if p.deafen else "undeafened")
-        return f"{' and '.join(parts).capitalize()} **{name}**."
+            parts.append("deafened" if p.deafen else "given their hearing back")
+        return f"**{name}** is now {' and '.join(parts)}."
 
 
 @register_handler
@@ -78,7 +82,7 @@ class SendDmHandler(CommandHandler):
     )
 
     class Params(HandlerParams):
-        template: str = "💬 Message from **{sender}** (via EveBot):\n{text}"
+        template: str = "A little whisper from **{sender}** (via Evelynn):\n{text}"
         max_length: int = 500
 
         @field_validator("template")
@@ -93,14 +97,14 @@ class SendDmHandler(CommandHandler):
         member: discord.Member = call.args["target"]
         text = discord.utils.escape_mentions(call.args["text"].strip())[: self.params.max_length]
         if member.bot:
-            return Outcome.failed("Bots cannot be messaged.")
+            return Outcome.failed("Bots don't have hearts to break or DMs to read, darling.")
         if not text:
-            return Outcome.failed("The message is empty.")
+            return Outcome.failed("Silence is lovely, but I need actual words to deliver.")
         body = self.params.template.format(sender=call.ctx.actor.display_name, text=text)
         try:
             await member.send(body, allowed_mentions=discord.AllowedMentions.none())
         except discord.Forbidden:
-            return Outcome.failed(f"**{member.display_name}** does not accept direct messages from me.")
+            return Outcome.failed(f"**{member.display_name}** has their DMs locked tight. Playing hard to get.")
         except discord.HTTPException as e:
             return Outcome.failed(f"Could not send the message: {e.text or e.status}")
-        return Outcome.ok(f"Message sent to **{member.display_name}**.")
+        return Outcome.ok(f"Whispered your message to **{member.display_name}**.")

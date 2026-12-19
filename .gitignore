@@ -9,3 +9,4 @@ voices/*/*.wav
 voices/*/*.mp3
 voices/*/meta.json
 assets/voicelines/*/gen-*.wav
+people.yaml
